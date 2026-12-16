@@ -8,9 +8,10 @@ import customtkinter
 from PIL import Image, ImageDraw, ImageOps, ImageTk, UnidentifiedImageError
 
 from . import theme as t
+from .paths import resource
 
 
-def set_window_icon(window, path="icons/icon.ico"):
+def set_window_icon(window, path=resource("icons", "icon.ico")):
   """Imposta l'icona della finestra; su Linux il formato .ico non è supportato da iconbitmap."""
   if sys.platform.startswith("win"):
     def apply():
@@ -239,3 +240,60 @@ class ConfirmDialog(customtkinter.CTkToplevel):
     self.after(50, self._grab)
     self.wait_window()
     return self.result
+
+
+class HelpIcon(customtkinter.CTkLabel):
+  """Pallino con il punto interrogativo: passandoci sopra con il mouse mostra una spiegazione."""
+
+  def __init__(self, master, text, wraplength=280):
+    super().__init__(master, text="?", width=16, height=16, corner_radius=8, fg_color=t.NEUTRAL_BG,
+                     text_color=t.TEXT, font=t.font(11, True), cursor="question_arrow")
+    self.help_text = text
+    self.wraplength = wraplength
+    self.tip = None
+    self.bind("<Enter>", self._show)
+    self.bind("<Leave>", self._hide)
+    self.bind("<Button-1>", self._toggle)  # anche al click, per chi usa il touch
+
+  def _show(self, event=None):
+    if self.tip is not None:
+      return
+    self.tip = tkinter.Toplevel(self)
+    self.tip.wm_overrideredirect(True)
+    self.tip.attributes("-topmost", True)
+    self.tip.configure(bg=t.BORDER_STRONG)
+    frame = tkinter.Frame(self.tip, bg=t.SURFACE_2, padx=12, pady=9)
+    frame.pack(padx=1, pady=1)
+    tkinter.Label(frame, text=self.help_text, bg=t.SURFACE_2, fg=t.TEXT, justify="left", wraplength=self.wraplength,
+                  font=(t.FONT_FAMILY, 10)).pack()
+    self.tip.update_idletasks()
+    x = self.winfo_rootx() + self.winfo_width() + 8
+    y = self.winfo_rooty() - 4
+    # Se esce dallo schermo a destra, lo apro a sinistra del pallino
+    if x + self.tip.winfo_width() > self.winfo_screenwidth():
+      x = self.winfo_rootx() - self.tip.winfo_width() - 8
+    self.tip.geometry(f"+{x}+{y}")
+
+  def _hide(self, event=None):
+    if self.tip is not None:
+      self.tip.destroy()
+      self.tip = None
+
+  def _toggle(self, event=None):
+    self._hide() if self.tip is not None else self._show()
+
+  def destroy(self):
+    self._hide()
+    super().destroy()
+
+
+def notify_done(widget):
+  """Suono di fine download (quello di sistema su Windows, il bell di Tk altrove)."""
+  try:
+    if sys.platform.startswith("win"):
+      import winsound
+      winsound.MessageBeep(winsound.MB_ICONASTERISK)
+    else:
+      widget.bell()
+  except (RuntimeError, tkinter.TclError):
+    pass

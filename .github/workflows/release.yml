@@ -1,0 +1,39 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build
+        run: |
+          pip install -r requirements.txt pyinstaller
+          pyinstaller --noconfirm zDownloader-chan.spec
+      - name: Zip
+        shell: pwsh
+        run: Compress-Archive -Path dist/zDownloader-chan -DestinationPath zDownloader-chan-windows.zip
+      - name: Checksum
+        shell: bash
+        run: sha256sum zDownloader-chan-windows.zip > zDownloader-chan-windows.zip.sha256
+      # Avviato a mano (workflow_dispatch): lo zip si scarica dagli artifact della run
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zDownloader-chan-windows
+          path: zDownloader-chan-windows.zip*
+      - name: Upload to release
+        if: github.event_name == 'release'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" zDownloader-chan-windows.zip zDownloader-chan-windows.zip.sha256 --clobber

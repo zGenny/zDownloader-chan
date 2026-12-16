@@ -6,9 +6,11 @@ Questo documento descrive come configurare l'applicazione zDownloader-chan.
 
 ### Modificare l'URL base
 
-Per cambiare l'URL del sito anime:
+Il modo più semplice è dall'app: **Impostazioni → Sito**, incolla il nuovo indirizzo, premi **Verifica** e poi **Salva**.
 
-1. **Modifica del file `libs/config.json`**:
+In alternativa:
+
+1. **Modifica del file `libs/config.json`** (con l'eseguibile per Windows: `config.json` accanto a `zDownloader-chan.exe`, nella cartella del programma, creato al primo avvio):
    ```json
    {
      "base_url": "https://www.nuovo-sito-anime.it",
@@ -63,7 +65,7 @@ Per cambiare l'URL del sito anime:
 
 ## File di Configurazione
 
-- **File principale**: `libs/config.json`
+- **File principale**: `libs/config.json` (eseguibile: `config.json` accanto all'.exe)
 - **Modulo Python**: `libs/config.py`
 
 ## Note

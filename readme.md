@@ -4,7 +4,7 @@
 [![Ultima release](https://img.shields.io/github/v/release/zGenny/zDownloader-chan?label=release&color=FF6505)](https://github.com/zGenny/zDownloader-chan/releases/latest)
 
 Essendo il sito di AnimeWorld italiano, il readme è scritto in italiano.
-zDownloader-chan è un semplice tool per scaricare anime da [AnimeWorld](https://www.animeworld.tv/) sfruttando **più connessioni in parallelo** (multithread) per velocizzare il download.
+zDownloader-chan è un semplice tool per scaricare anime da [AnimeWorld](https://www.animeworld.ac/) sfruttando **più connessioni in parallelo** (multithread) per velocizzare il download.
 
 ## Perché?
 
@@ -41,6 +41,19 @@ L’idea è nata per consentire la visione degli anime sul mio **home server**; 
 
 ## Installazione
 
+### Windows (consigliato)
+
+1. Scarica `zDownloader-chan-windows.zip` dall'[ultima release](https://github.com/zGenny/zDownloader-chan/releases/latest)
+2. Estrailo dove preferisci e apri `zDownloader-chan.exe` dalla cartella `zDownloader-chan`
+
+Non serve installare Python. Windows SmartScreen potrebbe avvisarti perché l'eseguibile non è firmato:
+*Ulteriori informazioni → Esegui comunque*.
+
+Il programma è portatile: impostazioni, statistiche e la cartella `downloads` vengono creati **accanto all'.exe**.
+Per aggiornarlo basta estrarre la nuova versione sopra la vecchia: i tuoi file non vengono toccati.
+
+### Da sorgente (Windows, Linux, macOS)
+
 Serve **Python 3.11 o successivo**.
 
 1. Clona il repository:
@@ -62,7 +75,7 @@ Serve **Python 3.11 o successivo**.
 
 ## Utilizzo
 
-Avvia il programma con:
+Se usi l'eseguibile, aprilo con un doppio click. Da sorgente, avvia il programma con:
    ```bash
    python3 ./main.py
    ```
@@ -94,13 +107,22 @@ Si avvierà la GUI del programma, da qui potrai cercare il tuo anime e scaricarl
 - **Filtri** per tipo (Serie TV, Film, Altro) e "Solo DUB ITA"
 - **Titoli in italiano o giapponese**, a scelta
 - **Scelta degli episodi** da scaricare (da/a) e del numero di connessioni
+- **Cartella diversa per ogni serie**, se vuoi: con "Sfoglia…" nella finestra di download (anche su un altro disco); la scelta viene ricordata e la serie compare comunque nella libreria
+- **Pausa e ripresa** (pulsante o barra spaziatrice): il download riparte esattamente da dove si era fermato
 - **Download annullabile**: gli episodi già scaricati vengono saltati, quindi puoi riprendere in qualsiasi momento
 - **Libreria** nella schermata iniziale, con le serie già scaricate e la loro copertina (salvata come `poster.jpg`)
 - **Statistiche dei download**: episodi e GB scaricati in tutto, serie in libreria e spazio occupato
 - `Ctrl+F` per tornare alla ricerca, `Esc` per svuotarla
 
-Le preferenze (vista, lingua dei titoli, connessioni, cartella dei download) si cambiano dalla finestra
-**Impostazioni** (icona dell'ingranaggio) e vengono salvate in `settings.json`.
+Dalla finestra **Impostazioni** (icona dell'ingranaggio) puoi cambiare:
+
+- **Generale**: vista dei risultati, lingua dei titoli e come vuoi essere chiamato (senpai, sensei…)
+- **Download**: connessioni, cartella dei download, suono e apertura della cartella a fine download
+- **Sito**: l'indirizzo del sito, con il pulsante **Verifica** che fa una ricerca di prova (se il sito si è spostato
+  su un altro dominio, il nuovo link viene trovato da solo); nelle opzioni avanzate, lo User-Agent
+- **Info**: versione, controllo degli aggiornamenti e link utili
+
+Le preferenze vengono salvate in `settings.json`, l'indirizzo del sito in `config.json`.
 
 Le statistiche restano sul tuo PC, in `stats.json`: nessun dato viene inviato. Il conteggio è cumulativo,
 quindi non diminuisce se cancelli o sposti degli episodi; al primo avvio parte da quelli già presenti in libreria.
@@ -127,6 +149,8 @@ sudo dnf install libjpeg-turbo-devel zlib-devel python3-devel gcc
 Questo progetto è distribuito sotto licenza MIT.
 
 ## Donazioni
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-offrimi%20un%20caff%C3%A8-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/zgenny)
+
 [![PayPal](photos/donate.png)](https://paypal.me/zgenny?country.x=IT&locale.x=it_IT)
 
 ---

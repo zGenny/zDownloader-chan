@@ -8,3 +8,5 @@ downloads/
 .env
 settings.json
 stats.json
+build/
+dist/

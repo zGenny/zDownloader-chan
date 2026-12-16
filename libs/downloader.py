@@ -1,6 +1,7 @@
 import os
 import shutil
 import time
+from collections import deque
 from threading import Event, Thread
 
 import requests
@@ -11,6 +12,7 @@ from .utils import generate_client
 
 REQUEST_TIMEOUT = 30
 CHUNK_RETRIES = 3
+SPEED_WINDOW = 3  # secondi
 
 
 class DownloadError(Exception):
@@ -46,36 +48,66 @@ def probe_range_support(url):
     return False, int(response.headers.get('Content-Length', 0))
 
 
-def download_chunk(url, start, end, chunk_path, chunk_num, progress_dict, errors, cancel_event):
-  headers = {'Range': f'bytes={start}-{end}'}
-  expected = end - start + 1
+def wait_while_paused(pause_event, cancel_event):
+  """Blocca finché il download è in pausa (ritorna subito se viene annullato)."""
+  while pause_event is not None and pause_event.is_set() and not cancel_event.is_set():
+    time.sleep(0.2)
 
-  for attempt in range(1, CHUNK_RETRIES + 1):
-    progress_dict[chunk_num] = 0
+
+def download_chunk(url, start, end, chunk_path, chunk_num, progress_dict, errors, cancel_event, pause_event=None):
+  """
+  Scarica i byte start-end in chunk_path.
+
+  Se la connessione cade, o il download viene messo in pausa, riparte dal punto in cui era arrivato
+  invece che dall'inizio del blocco.
+  """
+  expected = end - start + 1
+  downloaded = 0
+  failures = 0
+  progress_dict[chunk_num] = 0
+  open(chunk_path, "wb").close()
+
+  while downloaded < expected:
+    wait_while_paused(pause_event, cancel_event)
+    if cancel_event.is_set():
+      return
+    paused = False
     try:
-      with requests.get(url, headers=headers, stream=True, timeout=REQUEST_TIMEOUT) as response:
-        # Un 200 significherebbe che il server ha ignorato il Range e sta inviando il file intero
+      # Un 200 significherebbe che il server ha ignorato il Range e sta inviando il file intero
+      with requests.get(url, headers={'Range': f'bytes={start + downloaded}-{end}'}, stream=True,
+                        timeout=REQUEST_TIMEOUT) as response:
         if response.status_code != 206:
           raise DownloadError(f"risposta {response.status_code} invece di 206")
-        total_downloaded = 0
-        with open(chunk_path, "wb") as f:
+        with open(chunk_path, "ab") as f:
           for data in response.iter_content(chunk_size=8192):
             if cancel_event.is_set():
               return
             f.write(data)
-            total_downloaded += len(data)
-            progress_dict[chunk_num] = total_downloaded
-      if total_downloaded != expected:
-        raise DownloadError(f"blocco incompleto ({total_downloaded} di {expected} byte)")
-      return
+            downloaded += len(data)
+            progress_dict[chunk_num] = downloaded
+            if pause_event is not None and pause_event.is_set():
+              # Chiudo la connessione: in pausa a lungo il server la farebbe comunque scadere
+              paused = True
+              break
+      if not paused and downloaded < expected:
+        raise DownloadError(f"blocco incompleto ({downloaded} di {expected} byte)")
+      if downloaded > expected:
+        raise DownloadError(f"blocco troppo lungo ({downloaded} di {expected} byte)")
     except (requests.RequestException, DownloadError, OSError) as e:
-      print(f"Blocco {chunk_num}, tentativo {attempt}/{CHUNK_RETRIES} fallito: {e}")
-      if attempt == CHUNK_RETRIES or cancel_event.is_set():
+      failures += 1
+      print(f"Blocco {chunk_num}, tentativo {failures}/{CHUNK_RETRIES} fallito: {e}")
+      if failures >= CHUNK_RETRIES or cancel_event.is_set() or downloaded > expected:
         errors[chunk_num] = str(e)
+        return
 
 
-def download_file_single(url, output_file, update_ui_callback=None, cancel_event=None):
-  """Scarica un file con una sola connessione (server senza supporto Range)."""
+def download_file_single(url, output_file, update_ui_callback=None, cancel_event=None, pause_event=None):
+  """
+  Scarica un file con una sola connessione (server senza supporto Range).
+
+  Senza Range non si può riprendere da metà: in pausa la connessione resta aperta, e se il server
+  la chiude il download dell'episodio fallisce.
+  """
   start_time = time.time()
   downloaded = 0
   with requests.get(url, stream=True, timeout=REQUEST_TIMEOUT) as response:
@@ -86,6 +118,10 @@ def download_file_single(url, output_file, update_ui_callback=None, cancel_event
       for data in response.iter_content(chunk_size=8192):
         if cancel_event and cancel_event.is_set():
           raise DownloadCancelled()
+        if pause_event is not None and pause_event.is_set():
+          wait_while_paused(pause_event, cancel_event)
+          if cancel_event.is_set():
+            raise DownloadCancelled()
         f.write(data)
         downloaded += len(data)
         now = time.time()
@@ -100,7 +136,8 @@ def download_file_single(url, output_file, update_ui_callback=None, cancel_event
   return downloaded
 
 
-def download_file_multithread(url, output_file, num_threads=5, update_ui_callback=None, cancel_event=None):
+def download_file_multithread(url, output_file, num_threads=5, update_ui_callback=None, cancel_event=None,
+                              pause_event=None):
   """
     ## Scarica un file utilizzando download multithread.
 
@@ -112,6 +149,7 @@ def download_file_multithread(url, output_file, num_threads=5, update_ui_callbac
         num_threads (int): Numero di thread da utilizzare.
         update_ui_callback (callable): Chiamata con (percentuale, scaricati, totale, velocità, tempo rimanente).
         cancel_event (threading.Event): Se impostato, il download viene interrotto.
+        pause_event (threading.Event): Finché è impostato, il download resta in pausa.
 
     Raises:
         DownloadCancelled: se il download viene annullato tramite cancel_event.
@@ -127,7 +165,7 @@ def download_file_multithread(url, output_file, num_threads=5, update_ui_callbac
   if not supports_range or file_size == 0:
     print("Il server non supporta il download parziale (Range), uso una sola connessione.")
     try:
-      file_size = download_file_single(url, part_file, update_ui_callback, cancel_event)
+      file_size = download_file_single(url, part_file, update_ui_callback, cancel_event, pause_event)
       os.replace(part_file, output_file)
     finally:
       if os.path.exists(part_file):
@@ -149,15 +187,24 @@ def download_file_multithread(url, output_file, num_threads=5, update_ui_callbac
   for i in range(num_threads):
     start = i * chunk_size
     end = (start + chunk_size - 1) if i < num_threads - 1 else file_size - 1
-    thread = Thread(target=download_chunk, args=(url, start, end, chunk_paths[i], i, progress_dict, errors, cancel_event))
+    thread = Thread(target=download_chunk, args=(url, start, end, chunk_paths[i], i, progress_dict, errors, cancel_event,
+                                                        pause_event))
     threads.append(thread)
     thread.start()
 
+  # Velocità calcolata sugli ultimi secondi: così dopo una pausa non risulta falsata
   speed = 0
+  samples = deque([(start_time, 0)])
   while any(thread.is_alive() for thread in threads):
     downloaded = sum(progress_dict.values())
-    elapsed_time = time.time() - start_time
-    speed = downloaded / elapsed_time if elapsed_time > 0 else 0
+    now = time.time()
+    samples.append((now, downloaded))
+    while len(samples) > 2 and now - samples[0][0] > SPEED_WINDOW:
+      samples.popleft()
+    first_time, first_downloaded = samples[0]
+    speed = (downloaded - first_downloaded) / (now - first_time) if now > first_time else 0
+    if pause_event is not None and pause_event.is_set():
+      speed = 0
     percentage = (downloaded / file_size) * 100
     remaining_time = (file_size - downloaded) / speed if speed > 0 else float('inf')
     if update_ui_callback:

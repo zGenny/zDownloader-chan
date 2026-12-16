@@ -14,7 +14,7 @@ from .config import config
 INVALID_PATH_CHARS = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 
 
-def generate_client():
+def generate_client(base_url=None):
   """
   Genera e configura un client httpx con headers e cookie/token CSRF.
   
@@ -32,7 +32,7 @@ def generate_client():
   cookie = re.compile(br'document\.cookie\s*?=\s*?"(.+?)=(.+?)(\s*?;\s*?path=.+?)?"\s*?;')
 
   # Ottiene l'URL base dalla configurazione centralizzata
-  base_url = config.get_base_url()
+  base_url = base_url or config.get_base_url()
 
   for _ in range(2):
     res = session.get(base_url, follow_redirects=True)
@@ -101,23 +101,35 @@ def split_folder_name(folder):
   return (match.group(1), match.group(2)) if match else (folder, "")
 
 
-def downloaded_titles(downloads_dir="downloads"):
-  """Restituisce i titoli (sanificati, senza anno) delle serie già presenti nella cartella dei download."""
-  if not os.path.isdir(downloads_dir):
-    return set()
-  return {split_folder_name(folder)[0] for folder in os.listdir(downloads_dir)}
+def series_key(link):
+  """Identificativo stabile di una serie: l'ultima parte del link, che non cambia se il sito cambia dominio."""
+  return link.rstrip('/').rsplit('/', 1)[-1]
 
 
-def library_entries(downloads_dir="downloads"):
+def _series_folders(downloads_dir, extra_folders=()):
+  """Cartelle delle serie: quelle dentro la cartella dei download più quelle scelte a mano per singole serie."""
+  folders = []
+  if os.path.isdir(downloads_dir):
+    folders += [os.path.join(downloads_dir, name) for name in os.listdir(downloads_dir)]
+  seen = {os.path.abspath(folder) for folder in folders}
+  for folder in extra_folders:
+    if os.path.abspath(folder) not in seen:
+      seen.add(os.path.abspath(folder))
+      folders.append(folder)
+  return [folder for folder in folders if os.path.isdir(folder)]
+
+
+def downloaded_titles(downloads_dir="downloads", extra_folders=()):
+  """Restituisce i titoli (sanificati, senza anno) delle serie già scaricate."""
+  return {split_folder_name(os.path.basename(os.path.normpath(path)))[0]
+          for path in _series_folders(downloads_dir, extra_folders)}
+
+
+def library_entries(downloads_dir="downloads", extra_folders=()):
   """Serie scaricate, dalla più recente: titolo, anno, cartella, numero di episodi, dimensione e locandina."""
-  if not os.path.isdir(downloads_dir):
-    return []
   entries = []
-  for folder in os.listdir(downloads_dir):
-    path = os.path.join(downloads_dir, folder)
-    if not os.path.isdir(path):
-      continue
-    title, year = split_folder_name(folder)
+  for path in _series_folders(downloads_dir, extra_folders):
+    title, year = split_folder_name(os.path.basename(os.path.normpath(path)))
     videos = [os.path.join(path, name) for name in os.listdir(path) if name.lower().endswith(".mp4")]
     poster = os.path.join(path, "poster.jpg")
     entries.append({

@@ -15,6 +15,8 @@ import os
 import json
 from pathlib import Path
 
+from .paths import DATA_DIR, FROZEN
+
 
 # Usato anche quando un config.json già esistente non contiene questa chiave
 DEFAULT_EPISODE_INFO_ENDPOINT = "/api/episode/info"
@@ -36,8 +38,9 @@ class ConfigManager:
   
   def _initialize(self):
     """Inizializza il gestore di configurazione."""
-    # Determina il percorso del file di configurazione (nella root del progetto)
-    self._config_path = Path(__file__).parent / "config.json"
+    # Nell'eseguibile sta accanto all'.exe (se manca viene creato con i valori di default),
+    # altrimenti in libs/
+    self._config_path = DATA_DIR / "config.json" if FROZEN else Path(__file__).parent / "config.json"
     
     # Carica la configurazione dal file
     self._load_config()
@@ -239,6 +242,16 @@ class ConfigManager:
     if persist:
       self._save_config()
   
+  def get_default_base_url(self):
+    return self._get_default_config()["base_url"]
+
+  def get_default_user_agent(self):
+    return self._get_default_config()["headers"]["user_agent"]
+
+  def is_base_url_from_env(self):
+    """True se l'URL base è imposto dalla variabile d'ambiente (le modifiche dall'interfaccia non avrebbero effetto)."""
+    return bool(os.getenv('ANIMEWORLD_BASE_URL'))
+
   def get_all_config(self):
     """Restituisce l'intera configurazione."""
     return self._config.copy()

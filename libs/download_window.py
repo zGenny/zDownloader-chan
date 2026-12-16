@@ -2,6 +2,8 @@
 
 import os
 import time
+import tkinter
+import tkinter.filedialog
 from io import BytesIO
 from threading import Event, Thread
 
@@ -12,14 +14,15 @@ from PIL import Image, UnidentifiedImageError
 
 from . import theme as t
 from .downloader import (AnimeNotAvailable, AnimeNotFound, DownloadCancelled, DownloadError, download_file_multithread,
-                         get_anime_info, get_episodes, resolve_episode_link)
+                         get_anime_info, get_episodes, resolve_episode_link, wait_while_paused)
 from .settings import settings
 from .stats import stats
+from .strings import CONNECTIONS_HELP, FOLDER_HELP
 from .utils import (anime_folder_name, episode_value, fetch_image_data, format_elapsed, format_episode_number, format_eta,
                     format_number, format_size, generate_client, library_entries, open_folder, run_on_ui,
-                    sanitize_filename, with_session_retry)
-from .widgets import (Badge, ConfirmDialog, Cover, language_badge, link_button, primary_button, secondary_button,
-                      set_primary_enabled, set_window_icon)
+                    sanitize_filename, series_key, with_session_retry)
+from .widgets import (Badge, ConfirmDialog, Cover, HelpIcon, language_badge, link_button, notify_done, primary_button,
+                      secondary_button, set_primary_enabled, set_window_icon)
 
 CONTENT_WIDTH = 592
 STORY_PREVIEW_LENGTH = 220
@@ -54,6 +57,8 @@ class DownloadPopup(customtkinter.CTkToplevel):
     self.on_finished = on_finished
     self.downloading = False
     self.cancel_event = Event()
+    self.pause_event = Event()  # impostato = download in pausa
+    self.pause_count = 0        # quante volte è stato messo in pausa (per capire se un errore è dovuto a una pausa lunga)
     self.episodes = None        # coppie (numero, id); None se la lista non è stata letta
     self.episodes_error = None  # perché non ci sono episodi (pagina inesistente, non ancora disponibile)
     self.last_failed = []
@@ -66,6 +71,7 @@ class DownloadPopup(customtkinter.CTkToplevel):
     set_window_icon(self)
     self.protocol("WM_DELETE_WINDOW", self.on_close)
     self.bind("<Escape>", lambda event: self.on_close())
+    self.bind("<space>", lambda event: self.toggle_pause() if self.downloading else None)
 
     # Le informazioni vengono caricate in background per non bloccare l'interfaccia
     self.loading = customtkinter.CTkFrame(self, fg_color="transparent")
@@ -142,10 +148,14 @@ class DownloadPopup(customtkinter.CTkToplevel):
     self.episodes_error = error
     self.year = info.get("year")
     self.dub = self.anime["dub"] if "dub" in self.anime else str(info.get("dub")) == "1"
-    self.folder = os.path.join(settings.get("download_dir"), anime_folder_name(self.it_title, self.year))
+    self.series_key = series_key(self.link)
+    self.folder = settings.series_folder(self.series_key) or self.default_folder()
     self.loading.destroy()
     self.build_ui(info)
     self.show_ready()
+
+  def default_folder(self):
+    return os.path.join(settings.get("download_dir"), anime_folder_name(self.it_title, self.year))
 
   # Costruzione dell'interfaccia
 
@@ -236,10 +246,14 @@ class DownloadPopup(customtkinter.CTkToplevel):
     self.story_label.configure(text=self.story if self.story_expanded else _shorten(self.story, STORY_PREVIEW_LENGTH))
     self.story_button.configure(text="Mostra meno" if self.story_expanded else "Mostra tutto")
 
-  def _field(self, master, column, label):
+  def _field(self, master, column, label, help_text=None):
     field = customtkinter.CTkFrame(master, fg_color="transparent")
     field.grid(row=0, column=column, sticky="w", padx=(0, 12))
-    customtkinter.CTkLabel(field, text=label, font=t.font(12, True), text_color=t.TEXT_MUTED, height=18).pack(anchor="w")
+    heading = customtkinter.CTkFrame(field, fg_color="transparent")
+    heading.pack(anchor="w")
+    customtkinter.CTkLabel(heading, text=label, font=t.font(12, True), text_color=t.TEXT_MUTED, height=18).pack(side="left")
+    if help_text:
+      HelpIcon(heading, help_text).pack(side="left", padx=(6, 0))
     return field
 
   def _episode_entry(self, master, value):
@@ -255,28 +269,72 @@ class DownloadPopup(customtkinter.CTkToplevel):
     card = customtkinter.CTkFrame(master, fg_color=t.SURFACE, border_width=1, border_color=t.BORDER, corner_radius=14)
     row = customtkinter.CTkFrame(card, fg_color="transparent")
     row.pack(fill="x", padx=16, pady=(14, 6))
-    row.grid_columnconfigure(3, weight=1)
 
     self.from_entry = self._episode_entry(self._field(row, 0, "Da episodio"), "")
     self.to_entry = self._episode_entry(self._field(row, 1, "A episodio"), "")
     self.reset_range()
 
     self.threads_var = customtkinter.StringVar(value=str(settings.get("threads")))
-    self.threads_menu = customtkinter.CTkOptionMenu(self._field(row, 2, "Connessioni"), variable=self.threads_var,
+    self.threads_menu = customtkinter.CTkOptionMenu(self._field(row, 2, "Connessioni", CONNECTIONS_HELP), variable=self.threads_var,
                                                     values=[str(i) for i in range(1, 13)], width=80, height=36,
                                                     corner_radius=8, fg_color=t.SURFACE_2, button_color=t.SURFACE_2,
                                                     button_hover_color=t.SELECTED, text_color=t.TEXT,
                                                     font=t.font(14, True), dropdown_font=t.font(13))
     self.threads_menu.pack(anchor="w", pady=(4, 0))
 
-    destination = self._field(row, 3, "Salva in")
-    destination.grid_configure(sticky="ew", padx=0)
-    customtkinter.CTkLabel(destination, text=_short_path(self.folder), font=t.font(13),
-                           text_color=t.TEXT_SOFT, height=36, anchor="w").pack(anchor="w", pady=(4, 0))
-
     self.options_hint = customtkinter.CTkLabel(card, text="", font=t.font(12), text_color=t.TEXT_MUTED, anchor="w")
-    self.options_hint.pack(anchor="w", padx=16, pady=(0, 12))
+    self.options_hint.pack(anchor="w", padx=16, pady=(0, 2))
+
+    destination = customtkinter.CTkFrame(card, fg_color="transparent")
+    destination.pack(fill="x", padx=16, pady=(8, 12))
+    heading = customtkinter.CTkFrame(destination, fg_color="transparent")
+    heading.pack(anchor="w", fill="x")
+    customtkinter.CTkLabel(heading, text="Salva in", font=t.font(12, True), text_color=t.TEXT_MUTED, height=18).pack(side="left")
+    HelpIcon(heading, FOLDER_HELP).pack(side="left", padx=(6, 0))
+    self.folder_reset = link_button(heading, "Usa quella predefinita", command=self.reset_folder, size=12)
+    self.folder_reset.configure(height=18)
+    path_row = customtkinter.CTkFrame(destination, fg_color="transparent")
+    path_row.pack(fill="x", pady=(4, 0))
+    self.folder_label = customtkinter.CTkLabel(path_row, text="", font=t.font(13), text_color=t.TEXT_SOFT, height=36,
+                                               anchor="w", fg_color=t.SURFACE_2, corner_radius=8)
+    self.folder_label.pack(side="left", fill="x", expand=True)
+    self.folder_button = secondary_button(path_row, "Sfoglia…", command=self.browse_folder, height=36, width=0,
+                                          image=t.icon("folder", t.TEXT, 16))
+    self.folder_button.pack(side="left", padx=(10, 0))
+    self.update_folder_label()
     return card
+
+  def update_folder_label(self):
+    self.folder_label.configure(text="  " + _short_path(self.folder, 58))
+    if settings.series_folder(self.series_key):
+      self.folder_reset.pack(side="right")
+    else:
+      self.folder_reset.pack_forget()
+
+  def browse_folder(self):
+    """Sceglie dove salvare questa serie: dentro la cartella scelta viene creata la sottocartella 'Titolo(Anno)'."""
+    parent = os.path.dirname(os.path.abspath(self.folder))
+    chosen = tkinter.filedialog.askdirectory(parent=self, title=f"Dove salvo {self.it_title}?",
+                                             initialdir=parent if os.path.isdir(parent) else os.getcwd())
+    if not chosen:
+      return
+    name = anime_folder_name(self.it_title, self.year)
+    # Se è già la cartella della serie (es. scelta di nuovo), la uso così com'è
+    folder = chosen if os.path.basename(os.path.normpath(chosen)) == name else os.path.join(chosen, name)
+    self.set_folder(folder)
+
+  def reset_folder(self):
+    self.set_folder(None)
+
+  def set_folder(self, folder):
+    default = self.default_folder()
+    if folder and os.path.abspath(folder) == os.path.abspath(default):
+      folder = None
+    settings.set_series_folder(self.series_key, folder)
+    self.folder = folder or default
+    self.update_folder_label()
+    self.show_message("")
+    self.update_primary_label()
 
   def build_progress(self, master):
     box = customtkinter.CTkFrame(master, fg_color="transparent")
@@ -337,7 +395,7 @@ class DownloadPopup(customtkinter.CTkToplevel):
 
   def set_options_enabled(self, enabled):
     state = "normal" if enabled else "disabled"
-    for widget in (self.from_entry, self.to_entry, self.threads_menu):
+    for widget in (self.from_entry, self.to_entry, self.threads_menu, self.folder_button, self.folder_reset):
       widget.configure(state=state)
 
   def selected_episodes(self):
@@ -403,8 +461,7 @@ class DownloadPopup(customtkinter.CTkToplevel):
     self.error_box.grid_remove()
     self.set_options_enabled(False)
     self.secondary_button.configure(text="Annulla", command=self.cancel_download, state="normal")
-    self.primary_button.configure(text="Download in corso…", image=None)
-    set_primary_enabled(self.primary_button, False)
+    self.show_pause_button(paused=False)
     self.series_bar.set(0)
     self.series_detail.configure(text=f"0 di {total} episodi")
     self.episode_title.configure(text="Episodio")
@@ -454,9 +511,10 @@ class DownloadPopup(customtkinter.CTkToplevel):
         return
     num_threads = int(self.threads_var.get())
     self.cancel_event = Event()
+    self.pause_event = Event()
     self.set_downloading(True)
     self.show_downloading(len(selection))
-    Thread(target=self.download_episodes, args=(selection, num_threads, self.cancel_event)).start()
+    Thread(target=self.download_episodes, args=(selection, num_threads, self.cancel_event, self.pause_event)).start()
 
   def retry_failed(self):
     selection = [(number, episode_id) for number, episode_id in self.episodes if number in self.last_failed]
@@ -465,6 +523,32 @@ class DownloadPopup(customtkinter.CTkToplevel):
   def cancel_download(self):
     self.cancel_event.set()
     self.secondary_button.configure(text="Annullamento…", state="disabled")
+    set_primary_enabled(self.primary_button, False)
+
+  @property
+  def paused(self):
+    return self.pause_event.is_set()
+
+  def show_pause_button(self, paused):
+    if paused:
+      self.primary_button.configure(text="Riprendi", image=t.icon("play", t.ON_ACCENT, 16), command=self.toggle_pause)
+    else:
+      self.primary_button.configure(text="Pausa", image=t.icon("pause", t.ON_ACCENT, 16), command=self.toggle_pause)
+    set_primary_enabled(self.primary_button, True)
+
+  def toggle_pause(self):
+    if not self.downloading or self.cancel_event.is_set():
+      return
+    if self.paused:
+      self.pause_event.clear()
+      self.episode_detail.configure(text="ripresa…")
+      self.show_message("")
+    else:
+      self.pause_event.set()
+      self.pause_count += 1
+      self.episode_detail.configure(text="in pausa")
+      self.show_message("In pausa: puoi riprendere quando vuoi (anche più tardi, senza chiudere la finestra).")
+    self.show_pause_button(self.paused)
 
   def save_poster(self, folder):
     """Salva la copertina nella cartella della serie (la usano la libreria e i media server)."""
@@ -476,7 +560,7 @@ class DownloadPopup(customtkinter.CTkToplevel):
     except (UnidentifiedImageError, OSError) as e:
       print(f"Impossibile salvare la copertina: {e}")
 
-  def download_episodes(self, selection, num_threads, cancel_event):
+  def download_episodes(self, selection, num_threads, cancel_event, pause_event):
     total = len(selection)
     start_time = time.time()
     failed = []
@@ -493,6 +577,13 @@ class DownloadPopup(customtkinter.CTkToplevel):
     on_episode_progress = lambda *args: run_on_ui(self, lambda: self.update_episode_progress(*args))
     outputs = []
     for position, (number, episode_id) in enumerate(selection, start=1):
+      # In pausa tra un episodio e l'altro: aspetto prima di chiedere il link del successivo
+      wait_while_paused(pause_event, cancel_event)
+      if cancel_event.is_set():
+        completed = position - 1 - len(failed)
+        message = f"Download annullato ({completed} episodi completati). Gli episodi già scaricati verranno saltati."
+        run_on_ui(self, lambda: self.on_download_stopped(message))
+        return
       output = os.path.join(self.folder, f"{file_prefix} - e{format_episode_number(number)}.mp4")
       outputs.append(output)
       run_on_ui(self, lambda n=number: self.start_episode(n))
@@ -515,17 +606,31 @@ class DownloadPopup(customtkinter.CTkToplevel):
           failed.append(number)
         else:
           print(f"Downloading {self.it_title} episode {number} from {link}")
-          try:
-            download_file_multithread(link, output, num_threads, on_episode_progress, cancel_event)
-            stats.record_episode(os.path.getsize(output), lambda: library_entries(settings.get("download_dir")))
-          except DownloadCancelled:
-            completed = position - 1 - len(failed)
-            message = f"Download annullato ({completed} episodi completati). Gli episodi già scaricati verranno saltati."
-            run_on_ui(self, lambda: self.on_download_stopped(message))
-            return
-          except (requests.RequestException, DownloadError, OSError) as e:
-            print(f"Errore nel download dell'episodio {number}: {e}")
-            failed.append(number)
+          for attempt in range(2):
+            pauses_before = self.pause_count
+            try:
+              download_file_multithread(link, output, num_threads, on_episode_progress, cancel_event, pause_event)
+              stats.record_episode(os.path.getsize(output),
+                                   lambda: library_entries(settings.get("download_dir"), settings.custom_series_paths()))
+              break
+            except DownloadCancelled:
+              completed = position - 1 - len(failed)
+              message = f"Download annullato ({completed} episodi completati). Gli episodi già scaricati verranno saltati."
+              run_on_ui(self, lambda: self.on_download_stopped(message))
+              return
+            except (requests.RequestException, DownloadError, OSError) as e:
+              print(f"Errore nel download dell'episodio {number}: {e}")
+              # Dopo una pausa lunga il link dell'episodio può essere scaduto: ne chiedo uno nuovo e riprovo
+              if attempt == 0 and self.pause_count != pauses_before:
+                try:
+                  client = generate_client()
+                  link = resolve_episode_link(episode_id, client) or link
+                  run_on_ui(self, lambda n=number: self.start_episode(n))
+                  continue
+                except httpx.HTTPError:
+                  pass
+              failed.append(number)
+              break
       run_on_ui(self, lambda p=position: self.update_series_progress(p, total))
 
     total_bytes = sum(os.path.getsize(path) for path in outputs if os.path.exists(path))
@@ -543,6 +648,10 @@ class DownloadPopup(customtkinter.CTkToplevel):
     self.set_downloading(False)
     self.last_failed = failed
     self.show_finished(done, total_bytes, elapsed, failed)
+    if settings.get("notify_sound"):
+      notify_done(self)
+    if done and settings.get("open_folder_when_done"):
+      open_folder(self.folder)
     if self.on_finished:
       self.on_finished()
 
@@ -558,8 +667,11 @@ class DownloadPopup(customtkinter.CTkToplevel):
     self.series_bar.set(done / total)
 
   def update_episode_progress(self, percentage, downloaded, file_size, speed, remaining_time):
-    speed_text = f"{speed / (1024 * 1024):.1f}".replace(".", ",")
-    self.episode_detail.configure(text=f"{percentage:.0f}% · {speed_text} MB/s · {format_eta(remaining_time)} rimanenti")
+    if self.paused:
+      self.episode_detail.configure(text=f"{percentage:.0f}% · in pausa")
+    else:
+      speed_text = f"{speed / (1024 * 1024):.1f}".replace(".", ",")
+      self.episode_detail.configure(text=f"{percentage:.0f}% · {speed_text} MB/s · {format_eta(remaining_time)} rimanenti")
     self.episode_bar.set(percentage / 100)
     if file_size:
       self.episode_size.configure(text=f"{format_size(downloaded)} di {format_size(file_size)}")

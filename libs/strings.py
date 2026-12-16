@@ -30,3 +30,11 @@ ANGRY_GIRL = """
 ⠀⠉⠙⠛⠛⠛⠛⠛⠻⠿⠿⠿⠷⠶⠶⢶⣶⣶⣶⣶⣤⣤⣤⣤⣤⣥⣬⣭⣭⣉⣩⣍⣙⣏⣉⣏⣽⣶⣶⣶⣤⣤⣬⣤⣤⣾⣿⠶⠾⠿⠿⠿⠿⠛⠛⠛⠛⠛⠛⠛⠛⠛⠛⠛⠃
 ⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠉⠉⠉⠉⠉⠉⠛⠛⠛⠛⠛⠛⠋⠉⠉⠉⠉⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
       """
+
+CONNECTIONS_HELP = ("Ogni episodio viene diviso in parti scaricate tutte insieme: le connessioni sono quante parti "
+                    "scaricare in contemporanea.\n\nPiù connessioni = download più veloce. Se il download si blocca "
+                    "o dà errori, il server sta limitando le richieste: prova ad abbassarle.\n\n8 va bene quasi sempre.")
+
+FOLDER_HELP = ("Dove salvare questa serie. Con Sfoglia scegli una cartella (anche su un altro disco): dentro viene "
+               "creata la sottocartella 'Titolo(Anno)'.\n\nLa scelta vale solo per questa serie e viene ricordata, "
+               "così la prossima volta gli episodi già scaricati vengono saltati anche lì.")

@@ -1,5 +1,5 @@
-beautifulsoup4==4.10.0
-customtkinter==5.2.2
-httpx==0.28.1
+beautifulsoup4==4.15.0
+customtkinter==6.0.0
+httpx==0.29.0
 Pillow==13.0.0
 requests==2.34.2

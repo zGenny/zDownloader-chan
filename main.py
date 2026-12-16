@@ -1,4 +1,5 @@
 import os
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
@@ -6,6 +7,7 @@ import customtkinter
 import httpx
 
 from libs import theme as t
+from libs.paths import DATA_DIR, resource
 from libs.download_window import DownloadPopup
 from libs.searcher import SERIES_TYPE, get_anime_details, search_anime
 from libs.settings import settings
@@ -15,13 +17,17 @@ from libs.strings import ANGRY_GIRL
 from libs.utils import (downloaded_titles, fetch_image_data, format_number, format_size, library_entries, open_folder,
                         run_on_ui, sanitize_filename, with_session_retry)
 from libs.widgets import (Badge, Chip, ConfirmDialog, Cover, ToggleGroup, language_badge, language_badge_spec, link_button,
-                          primary_button, set_primary_enabled, set_window_icon)
+                          primary_button, secondary_button, set_primary_enabled, set_window_icon)
 
 APP_NAME = "zDownloader-chan"
 GRID_COLUMNS = 5
 LIST_COVER = (64, 92)
 GRID_COVER = (168, 240)
-INITIAL_ITEMS = 8  # risultati creati subito; gli altri arrivano in sottofondo
+# Risultati mostrati per volta: ogni volta che la lista visibile cambia, su Windows Tk ridisegna tutte le
+# finestre native dei risultati già mostrati, quindi più sono e più l'interfaccia si blocca.
+# I successivi vengono creati in sottofondo e compaiono con "Mostra altri risultati".
+PAGE_SIZE = 10
+TOOLBAR_SCROLLBAR_WIDTH = 16
 TYPE_FILTERS = [("all", "Tutti", None), ("series", "Serie TV", None), ("movie", "Film", None), ("other", "Altro", None)]
 
 
@@ -43,7 +49,7 @@ class ModemChanApp:
   def __init__(self):
     t.load_fonts()
     customtkinter.set_appearance_mode("dark")
-    customtkinter.set_default_color_theme("theme/MoonLight.json")
+    customtkinter.set_default_color_theme(resource("theme", "MoonLight.json"))
     self.root = customtkinter.CTk(fg_color=t.BG)
     self.root.title(APP_NAME)
     self.root.geometry("1080x720")
@@ -65,16 +71,28 @@ class ModemChanApp:
     self.executor = ThreadPoolExecutor(max_workers=6)
 
     self.root.grid_columnconfigure(0, weight=1)
-    self.root.grid_rowconfigure(2, weight=1)
+    self.root.grid_rowconfigure(3, weight=1)
     self.build_header()
     self.loading_bar = customtkinter.CTkProgressBar(self.root, mode="indeterminate", height=3, corner_radius=0,
                                                     progress_color=t.ACCENT, fg_color=t.BG)
     self.loading_bar.grid(row=1, column=0, sticky="ew")
     self.loading_bar.grid_remove()
+    # Barra dei filtri dei risultati: sta fuori dall'area che scorre, così resta sempre in vista
+    self.toolbar_bar = customtkinter.CTkFrame(self.root, fg_color=t.BG, corner_radius=0)
+    self.toolbar_bar.grid(row=2, column=0, sticky="ew")
+    self.toolbar_bar.grid_remove()
     self.content = customtkinter.CTkScrollableFrame(self.root, fg_color=t.BG, corner_radius=0,
                                                     scrollbar_button_color=t.SELECTED,
                                                     scrollbar_button_hover_color=t.BORDER_STRONG)
-    self.content.grid(row=2, column=0, sticky="nsew")
+    self.content.grid(row=3, column=0, sticky="nsew")
+    # CustomTkinter scorre di poco a ogni scatto della rotella (20 px su Windows): lo quadruplico
+    # (yscrollincrement è la dimensione di un'"unità" di scorrimento, in pixel)
+    if sys.platform.startswith("win"):
+      self.content._parent_canvas.configure(yscrollincrement=4)    # 120/6 unità per scatto -> 80 px
+    elif sys.platform == "darwin":
+      self.content._parent_canvas.configure(yscrollincrement=16)
+    else:
+      self.content._parent_canvas.configure(yscrollincrement=80)   # 1 unità per scatto
     self.content.grid_columnconfigure(0, weight=1)
 
     self.root.bind("<Control-f>", self.focus_search)
@@ -138,6 +156,9 @@ class ModemChanApp:
 
   def clear_content(self):
     self.stop_pulse()
+    for widget in self.toolbar_bar.winfo_children():
+      widget.destroy()
+    self.toolbar_bar.grid_remove()
     for widget in self.content.winfo_children():
       widget.destroy()
     self.reset_item_widgets()
@@ -161,14 +182,14 @@ class ModemChanApp:
     welcome.grid_columnconfigure(1, weight=1)
     customtkinter.CTkLabel(welcome, text="z", font=t.font(44, True), text_color=t.ACCENT, width=88, height=88,
                            fg_color=t.DUB_BG, corner_radius=44).grid(row=0, column=0, rowspan=2, padx=28, pady=24)
-    customtkinter.CTkLabel(welcome, text="Ciao senpai! Cosa guardiamo oggi?", font=t.font(26, True), text_color=t.TEXT,
+    customtkinter.CTkLabel(welcome, text=f"Ciao {settings.get('nickname')}! Cosa guardiamo oggi?", font=t.font(26, True), text_color=t.TEXT,
                            anchor="w").grid(row=0, column=1, sticky="sw", padx=(0, 28), pady=(24, 0))
     customtkinter.CTkLabel(welcome, text="Cerca un anime per titolo italiano o giapponese, poi scarica tutta la serie "
                                          "o solo gli episodi che ti servono.",
                            font=t.font(15), text_color=t.TEXT_SOFT, wraplength=720, justify="left",
                            anchor="w").grid(row=1, column=1, sticky="nw", padx=(0, 28), pady=(4, 24))
 
-    entries = library_entries(settings.get("download_dir"))
+    entries = library_entries(settings.get("download_dir"), settings.custom_series_paths())
     self.stats_row(page, entries).grid(row=1, column=0, sticky="ew", pady=(20, 0))
     heading = customtkinter.CTkFrame(page, fg_color="transparent")
     heading.grid(row=2, column=0, sticky="ew", pady=(32, 14))
@@ -256,7 +277,7 @@ class ModemChanApp:
         results, client = with_session_retry(lambda session: search_anime(query=text, client=session))
       except httpx.HTTPError as e:
         print(f"Errore durante la ricerca: {e}")
-        run_on_ui(self.root, lambda: self.show_message(search_id, "Non riesco a contattare il sito, senpai!"))
+        run_on_ui(self.root, lambda: self.show_message(search_id, f"Non riesco a contattare il sito, {settings.get('nickname')}! Se il problema continua, cambia il link nelle Impostazioni → Sito."))
         return
       run_on_ui(self.root, lambda: self.show_results(search_id, results or []))
       # Copertine e dettagli arrivano dopo, in parallelo, e aggiornano i risultati già mostrati
@@ -390,16 +411,19 @@ class ModemChanApp:
     if search_id != self.search_id:
       return
     if not results:
-      self.show_message(search_id, f"Hai scritto bene? Non ho trovato nulla con “{self.query}”, senpai!")
+      self.show_message(search_id, f"Hai scritto bene? Non ho trovato nulla con “{self.query}”, {settings.get('nickname')}!")
       return
     self.stop_loading()
     self.view = "results"
     self.results = results
     self.clear_content()
-    page = self.page(pady=20)
+    page = self.page(pady=(6, 20))
 
-    toolbar = customtkinter.CTkFrame(page, fg_color="transparent")
-    toolbar.grid(row=0, column=0, sticky="ew", pady=(0, 14))
+    self.toolbar_bar.grid()
+    toolbar = customtkinter.CTkFrame(self.toolbar_bar, fg_color="transparent")
+    # A destra c'è anche la larghezza della barra di scorrimento, così la barra resta allineata ai risultati
+    toolbar.pack(fill="x", padx=(40, 40 + TOOLBAR_SCROLLBAR_WIDTH), pady=(16, 10))
+    customtkinter.CTkFrame(self.toolbar_bar, fg_color=t.BORDER, height=1, corner_radius=0).pack(fill="x")
     self.count_label = customtkinter.CTkLabel(toolbar, text="", font=t.font(15), text_color=t.TEXT_SOFT)
     self.count_label.pack(side="left")
     self.view_toggle = ToggleGroup(toolbar, [("list", "", t.icon("list", t.TEXT, 18)), ("grid", "", t.icon("grid", t.TEXT, 18))],
@@ -411,9 +435,10 @@ class ModemChanApp:
                 font_size=12).pack(side="right", padx=(0, 10))
 
     self.items_frame = customtkinter.CTkFrame(page, fg_color="transparent")
-    self.items_frame.grid(row=1, column=0, sticky="ew")
+    self.items_frame.grid(row=0, column=0, sticky="ew")
     self.items_frame.grid_columnconfigure(0, weight=1)
-    self.render_items(build_limit=INITIAL_ITEMS)
+    self.page_limit = PAGE_SIZE
+    self.render_items()
     self.prebuild_items()
 
   def prebuild_items(self):
@@ -422,26 +447,32 @@ class ModemChanApp:
     nascosti dai filtri), così anche il primo cambio di vista o di filtro è immediato.
     """
     item_widgets = self.item_widgets
-    owned = downloaded_titles(settings.get("download_dir"))
+    owned = downloaded_titles(settings.get("download_dir"), settings.custom_series_paths())
     # Prima i risultati della vista corrente, nell'ordine in cui compaiono, poi l'altra vista
     current = settings.get("view_mode")
     views = (current, "grid" if current == "list" else "list")
     pending = [(view, index) for view in views for index in range(len(self.results))]
 
+    # I widget vengono creati uno alla volta (ognuno blocca l'interfaccia per poche decine di ms) ma
+    # NON mostrati subito: ogni volta che la lista visibile cambia, Tk ricalcola la posizione di tutte
+    # le finestre native dei risultati (su Windows ~0,4 s). Quelli della vista corrente compaiono
+    # tutti insieme quando sono pronti: un solo ricalcolo invece di uno ogni due risultati.
+    state = {"pending_current": False}
+
     def step():
       # Se nel frattempo i risultati sono stati ricreati (nuova ricerca, lingua, libreria) mi fermo
       if self.item_widgets is not item_widgets or not self.items_frame.winfo_exists():
         return
-      built_current = False
-      built = 0
-      while pending and built < 2:
+      while pending:
         view, index = pending.pop(0)
         if index not in item_widgets[view]:
           builder = self.grid_card if view == "grid" else self.list_row
           item_widgets[view][index] = builder(self.view_frame(view), index, owned)
-          built += 1
-          built_current = built_current or view == settings.get("view_mode")
-      if built_current:
+          state["pending_current"] = state["pending_current"] or view == settings.get("view_mode")
+          break
+      current_done = not any(view == settings.get("view_mode") for view, _ in pending)
+      if state["pending_current"] and current_done:
+        state["pending_current"] = False
         self.render_items(build_limit=0)
       if pending:
         self.root.after(15, step)
@@ -457,9 +488,12 @@ class ModemChanApp:
     """
     self.view_frames = {}
     self.item_widgets = {"list": {}, "grid": {}}
+    self.grid_positions = {"list": {}, "grid": {}}  # indice del risultato -> posizione in cui è mostrato
     self.cover_widgets = {"list": {}, "grid": {}}
     self.meta_labels = {"list": {}, "grid": {}}
     self.empty_label = None
+    self.more_button = None
+    self.page_limit = PAGE_SIZE
 
   def rebuild_items(self):
     """Ricrea i risultati da zero (serve quando cambiano i titoli o lo stato 'In libreria')."""
@@ -483,7 +517,7 @@ class ModemChanApp:
 
   def render_items(self, build_limit=None):
     """
-    Mostra i risultati della vista corrente che passano i filtri.
+    Mostra i risultati della vista corrente che passano i filtri, fino a page_limit.
 
     build_limit limita quanti widget mancanti creare subito (None = tutti); gli altri
     li aggiunge prebuild_items in sottofondo.
@@ -501,11 +535,22 @@ class ModemChanApp:
     if self.empty_label is None:
       self.empty_label = customtkinter.CTkLabel(self.items_frame, text="Nessun risultato con questi filtri.",
                                                 font=t.font(15), text_color=t.TEXT_MUTED)
+    if self.more_button is None:
+      self.more_button = secondary_button(self.items_frame, "", command=self.show_more, height=40, width=0)
     if not visible:
       self.view_frame(view).grid_remove()
+      self.more_button.grid_remove()
       self.empty_label.grid(row=1, column=0, sticky="w", pady=20)
       return
     self.empty_label.grid_remove()
+
+    hidden = len(visible) - self.page_limit
+    visible = visible[:self.page_limit]
+    if hidden > 0:
+      self.more_button.configure(text=f"Mostra altri risultati ({hidden})")
+      self.more_button.grid(row=2, column=0, pady=(4, 8))
+    else:
+      self.more_button.grid_remove()
 
     frame = self.view_frame(view)
     frame.grid(row=0, column=0, sticky="ew")
@@ -518,20 +563,31 @@ class ModemChanApp:
             break
           build_limit -= 1
         if owned is None:
-          owned = downloaded_titles(settings.get("download_dir"))
+          owned = downloaded_titles(settings.get("download_dir"), settings.custom_series_paths())
         widgets[index] = (self.grid_card if view == "grid" else self.list_row)(frame, index, owned)
+    # Ricollocare un widget di CustomTkinter lo fa ridisegnare (lento): tocco solo quelli che
+    # devono comparire, sparire o spostarsi
+    positions = self.grid_positions[view]
     shown = set(visible)
     for index, widget in widgets.items():
-      if index not in shown:
+      if index not in shown and index in positions:
         widget.grid_remove()
+        del positions[index]
     # Si mostrano in ordine fino al primo non ancora creato, così non restano buchi nella lista
     for position, index in enumerate(visible):
       if index not in widgets:
         break
+      if positions.get(index) == position:
+        continue
+      positions[index] = position
       if view == "grid":
         widgets[index].grid(row=position // GRID_COLUMNS, column=position % GRID_COLUMNS, sticky="nw", pady=(0, 24))
       else:
         widgets[index].grid(row=position, column=0, sticky="ew", pady=(0, 12))
+
+  def show_more(self):
+    self.page_limit += PAGE_SIZE
+    self.render_items()
 
   def titles(self, anime):
     """Titolo principale e alternativo, secondo la lingua scelta."""
@@ -659,6 +715,8 @@ class ModemChanApp:
 
 
 if __name__ == "__main__":
+  # I percorsi relativi (es. la cartella "downloads") partono dalla cartella del programma
+  os.chdir(DATA_DIR)
   if not os.path.exists(settings.get("download_dir")):
     os.makedirs(settings.get("download_dir"))
   ModemChanApp()

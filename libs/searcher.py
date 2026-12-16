@@ -1,6 +1,8 @@
 import re
 
+import httpx
 from bs4 import BeautifulSoup
+
 from .config import config
 from .utils import generate_client
 
@@ -81,3 +83,27 @@ def get_anime_details(tooltip_url, client):
     'state': meta.get('stato') or None,
     'rating': rating if rating and re.match(r'^\d+([.,]\d+)?$', rating) else None,
   }
+
+
+def check_site(base_url):
+  """
+  Verifica che base_url sia un sito compatibile facendo una ricerca di prova.
+
+  Returns:
+      tuple: (ok, messaggio, url_finale); url_finale è diverso da base_url se il sito reindirizza altrove
+  """
+  base_url = base_url.rstrip('/')
+  html_path = config.get_all_config().get('endpoints', {}).get('html_endpoint', '/search')
+  try:
+    client = generate_client(base_url)
+    response = client.get(base_url + html_path, params={"keyword": "naruto"}, follow_redirects=True)
+  except httpx.HTTPError as e:
+    return False, f"Il sito non risponde ({type(e).__name__}).", base_url
+  final_url = f"{response.url.scheme}://{response.url.host}"
+  if response.status_code != 200:
+    return False, f"Il sito ha risposto con un errore ({response.status_code}).", final_url
+  soup = BeautifulSoup(response.text, 'html.parser')
+  found = [item for item in soup.find_all('div', class_='item') if item.find('a', class_='name')]
+  if not found:
+    return False, "Il sito risponde, ma non sembra AnimeWorld: la ricerca di prova non ha dato risultati.", final_url
+  return True, f"Funziona! La ricerca di prova ha trovato {len(found)} risultati.", final_url

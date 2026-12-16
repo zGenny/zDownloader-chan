@@ -9,6 +9,8 @@ import math
 import os
 from functools import lru_cache
 
+from .paths import resource
+
 import customtkinter
 from PIL import Image, ImageDraw, ImageFont
 
@@ -41,7 +43,7 @@ DANGER_BORDER = "#8A3A2E"
 DANGER_BG = "#2A2422"
 
 FONT_FAMILY = "Nunito"
-FONTS_DIR = "fonts"
+FONTS_DIR = resource("fonts")
 
 
 def load_fonts():
@@ -125,6 +127,15 @@ def _draw_warning(draw, s, color, w):
   draw.ellipse((s * 0.5 - w * 0.7, s * 0.74 - w * 0.7, s * 0.5 + w * 0.7, s * 0.74 + w * 0.7), fill=color)
 
 
+def _draw_pause(draw, s, color, w):
+  for x in (0.3, 0.58):
+    draw.rounded_rectangle((s * x, s * 0.2, s * (x + 0.13), s * 0.8), radius=s * 0.04, fill=color)
+
+
+def _draw_play(draw, s, color, w):
+  draw.polygon([(s * 0.3, s * 0.18), (s * 0.82, s * 0.5), (s * 0.3, s * 0.82)], fill=color)
+
+
 ICONS = {
   "search": _draw_search,
   "gear": _draw_gear,
@@ -134,6 +145,8 @@ ICONS = {
   "check": _draw_check,
   "download": _draw_download,
   "warning": _draw_warning,
+  "pause": _draw_pause,
+  "play": _draw_play,
 }
 
 

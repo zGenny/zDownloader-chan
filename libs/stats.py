@@ -1,5 +1,5 @@
 """
-Statistiche dei download (episodi e dati scaricati), salvate in stats.json nella cartella del progetto.
+Statistiche dei download (episodi e dati scaricati), salvate in stats.json nella cartella del progetto (o accanto all'eseguibile).
 
 Il conteggio è cumulativo: non diminuisce se si cancellano o spostano gli episodi dalla libreria.
 """
@@ -7,9 +7,9 @@ Il conteggio è cumulativo: non diminuisce se si cancellano o spostano gli episo
 import json
 import threading
 from datetime import date
-from pathlib import Path
+from .paths import DATA_DIR
 
-STATS_PATH = Path(__file__).resolve().parent.parent / "stats.json"
+STATS_PATH = DATA_DIR / "stats.json"
 
 
 class Stats:
